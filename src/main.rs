@@ -1,0 +1,113 @@
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anyhow::Result;
+use clap::{Args, Parser, Subcommand, ValueEnum};
+
+use repo_hygiene::build_checks;
+use repo_hygiene::checks::Severity;
+use repo_hygiene::checks::metadata::{MetadataSource, parse_slug};
+use repo_hygiene::checks::readme::DEFAULT_MIN_LINES;
+use repo_hygiene::context::Context;
+use repo_hygiene::report::Report;
+
+const EXIT_FINDINGS: u8 = 1;
+const EXIT_ERROR: u8 = 2;
+
+#[derive(Parser)]
+#[command(version, about = "Audit a git repository's public-readiness")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run all checks against a repository
+    Check(CheckArgs),
+}
+
+#[derive(Args)]
+struct CheckArgs {
+    /// Repository directory
+    #[arg(default_value = ".")]
+    path: PathBuf,
+
+    #[arg(long, value_enum, default_value_t = Format::Text)]
+    format: Format,
+
+    /// Lowest severity that makes the exit code 1
+    #[arg(long, value_enum, default_value_t = FailOn::Error)]
+    fail_on: FailOn,
+
+    /// Minimum number of lines a README should have
+    #[arg(long, default_value_t = DEFAULT_MIN_LINES)]
+    min_readme_lines: usize,
+
+    /// Also check the description and topics of a GitHub repository (owner/repo)
+    #[arg(long, value_name = "OWNER/REPO", value_parser = parse_slug)]
+    github: Option<String>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Format {
+    Text,
+    Json,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum FailOn {
+    Warn,
+    Error,
+}
+
+impl From<FailOn> for Severity {
+    fn from(value: FailOn) -> Self {
+        match value {
+            FailOn::Warn => Severity::Warning,
+            FailOn::Error => Severity::Error,
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let Command::Check(args) = cli.command;
+    match check(args) {
+        Ok(true) => ExitCode::from(EXIT_FINDINGS),
+        Ok(false) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            ExitCode::from(EXIT_ERROR)
+        }
+    }
+}
+
+/// Returns whether the run found anything at or above the `--fail-on` level.
+fn check(args: CheckArgs) -> Result<bool> {
+    let ctx = Context::new(&args.path)?;
+    let metadata = match args.github {
+        Some(repo) => Some((repo, github_source()?)),
+        None => None,
+    };
+    let checks = build_checks(&ctx, args.min_readme_lines, metadata)?;
+    let report = Report::run(&args.path.display().to_string(), &ctx, &checks);
+
+    match args.format {
+        Format::Text => print!("{}", report.to_text()),
+        Format::Json => println!("{}", report.to_json()),
+    }
+    Ok(report.has_findings_at_or_above(args.fail_on.into()))
+}
+
+#[cfg(feature = "github")]
+fn github_source() -> Result<Box<dyn MetadataSource>> {
+    Ok(Box::new(
+        repo_hygiene::checks::metadata::GithubSource::from_env(),
+    ))
+}
+
+#[cfg(not(feature = "github"))]
+fn github_source() -> Result<Box<dyn MetadataSource>> {
+    anyhow::bail!("--github needs a build with the `github` cargo feature")
+}
