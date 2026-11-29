@@ -306,7 +306,7 @@ mod tests {
 
     #[test]
     fn redaction_never_shows_more_than_four_characters() {
-        assert_eq!(redact("AKIAABCDEFGHIJKLMNOP"), "AKIA****");
+        assert_eq!(redact(&fake_aws_key()), "AKIA****");
         assert_eq!(redact("short"), "****");
         assert_eq!(redact(""), "****");
     }
