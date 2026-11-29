@@ -1,0 +1,27 @@
+[package]
+name = "repo-hygiene"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Audit a git repository's public-readiness: README, LICENSE, .gitignore, secrets and GitHub metadata"
+license = "MIT"
+readme = "README.md"
+
+[features]
+default = ["github"]
+github = ["dep:ureq"]
+
+[dependencies]
+anyhow = "=1.0.104"
+clap = { version = "=4.6.7", features = ["derive"] }
+globset = "=0.4.21"
+regex = "=1.13.1"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+ureq = { version = "=3.5.2", optional = true }
+walkdir = "=2.5.0"
+
+[dev-dependencies]
+assert_cmd = "=2.2.2"
+predicates = "=3.1.4"
+tempfile = "=3.27.0"
