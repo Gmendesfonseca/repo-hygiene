@@ -24,13 +24,13 @@ only tracked files count. Otherwise the directory is walked (skipping `.git`).
 ## Install
 
 ```sh
-cargo install --git https://github.com/<your-user>/repo-hygiene
+cargo install --git https://github.com/Gmendesfonseca/repo-hygiene
 ```
 
 Without the GitHub metadata check (smaller build, no TLS dependencies):
 
 ```sh
-cargo install --git https://github.com/<your-user>/repo-hygiene --no-default-features
+cargo install --git https://github.com/Gmendesfonseca/repo-hygiene --no-default-features
 ```
 
 Requires Rust 1.88 or newer.
