@@ -1,0 +1,31 @@
+{
+  "routes": {
+    "/users/fixture-owner/repos?type=owner&sort=full_name&per_page=100": {
+      "status": 200,
+      "headers": {
+        "link": "<https://evil.example/steal?page=2>; rel=\"next\""
+      },
+      "body": [
+        {
+          "name": "solo",
+          "full_name": "fixture-owner/solo",
+          "html_url": "https://github.com/fixture-owner/solo",
+          "description": "A described repository",
+          "topics": [
+            "rust",
+            "cli"
+          ],
+          "fork": false,
+          "archived": false,
+          "default_branch": "main",
+          "pushed_at": "2026-11-20T10:00:00Z",
+          "license": {
+            "key": "mit",
+            "name": "MIT License",
+            "spdx_id": "MIT"
+          }
+        }
+      ]
+    }
+  }
+}
