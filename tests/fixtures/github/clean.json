@@ -1,0 +1,46 @@
+{
+  "routes": {
+    "/users/fixture-owner/repos?type=owner&sort=full_name&per_page=100": {
+      "status": 200,
+      "headers": {},
+      "body": [
+        {
+          "name": "solo",
+          "full_name": "fixture-owner/solo",
+          "html_url": "https://github.com/fixture-owner/solo",
+          "description": "A described repository",
+          "topics": [
+            "rust",
+            "cli"
+          ],
+          "fork": false,
+          "archived": false,
+          "default_branch": "main",
+          "pushed_at": "2026-11-20T10:00:00Z",
+          "license": {
+            "key": "mit",
+            "name": "MIT License",
+            "spdx_id": "MIT"
+          }
+        }
+      ]
+    },
+    "/repos/fixture-owner/solo/readme": {
+      "status": 200,
+      "headers": {},
+      "body": "# Title\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\n"
+    },
+    "/repos/fixture-owner/solo/rules/branches/main": {
+      "status": 200,
+      "headers": {},
+      "body": []
+    },
+    "/repos/fixture-owner/solo/branches/main/protection": {
+      "status": 200,
+      "headers": {},
+      "body": {
+        "url": "https://api.github.com/repos/x/branches/main/protection"
+      }
+    }
+  }
+}

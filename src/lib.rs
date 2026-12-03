@@ -2,7 +2,10 @@
 
 pub mod checks;
 pub mod context;
+pub mod github_api;
+pub mod owner;
 pub mod report;
+pub mod timeutil;
 
 use anyhow::Result;
 

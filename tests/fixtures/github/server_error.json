@@ -1,0 +1,11 @@
+{
+  "routes": {
+    "/users/fixture-owner/repos?type=owner&sort=full_name&per_page=100": {
+      "status": 500,
+      "headers": {},
+      "body": {
+        "message": "Server Error"
+      }
+    }
+  }
+}

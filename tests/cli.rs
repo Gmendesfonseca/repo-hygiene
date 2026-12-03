@@ -296,3 +296,13 @@ fn invalid_allowlist_glob_exits_2() {
 
     cli().arg("check").arg(repo.path()).assert().code(2);
 }
+
+#[cfg(not(feature = "github"))]
+#[test]
+fn owner_audit_needs_the_github_feature() {
+    cli()
+        .args(["--owner", "someone"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("`github` cargo feature"));
+}

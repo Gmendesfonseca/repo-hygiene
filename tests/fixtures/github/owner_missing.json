@@ -1,0 +1,11 @@
+{
+  "routes": {
+    "/users/fixture-owner/repos?type=owner&sort=full_name&per_page=100": {
+      "status": 404,
+      "headers": {},
+      "body": {
+        "message": "Not Found"
+      }
+    }
+  }
+}

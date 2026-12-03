@@ -1,0 +1,238 @@
+{
+  "routes": {
+    "/users/fixture-owner/repos?type=owner&sort=full_name&per_page=100": {
+      "status": 200,
+      "headers": {
+        "link": "<{base}/users/fixture-owner/repos?type=owner&sort=full_name&per_page=100&page=2>; rel=\"next\", <{base}/users/fixture-owner/repos?type=owner&sort=full_name&per_page=100&page=2>; rel=\"last\""
+      },
+      "body": [
+        {
+          "name": "alpha",
+          "full_name": "fixture-owner/alpha",
+          "html_url": "https://github.com/fixture-owner/alpha",
+          "description": "A described repository",
+          "topics": [
+            "rust",
+            "cli"
+          ],
+          "fork": false,
+          "archived": false,
+          "default_branch": "main",
+          "pushed_at": "2026-11-20T10:00:00Z",
+          "license": {
+            "key": "mit",
+            "name": "MIT License",
+            "spdx_id": "MIT"
+          }
+        },
+        {
+          "name": "beta",
+          "full_name": "fixture-owner/beta",
+          "html_url": "https://github.com/fixture-owner/beta",
+          "description": null,
+          "topics": [],
+          "fork": false,
+          "archived": false,
+          "default_branch": "main",
+          "pushed_at": "2026-11-20T10:00:00Z",
+          "license": null
+        },
+        {
+          "name": "gamma",
+          "full_name": "fixture-owner/gamma",
+          "html_url": "https://github.com/fixture-owner/gamma",
+          "description": "A described repository",
+          "topics": [
+            "rust",
+            "cli"
+          ],
+          "fork": false,
+          "archived": true,
+          "default_branch": "main",
+          "pushed_at": "2026-11-20T10:00:00Z",
+          "license": {
+            "key": "other",
+            "name": "Other",
+            "spdx_id": "NOASSERTION"
+          }
+        }
+      ]
+    },
+    "/users/fixture-owner/repos?type=owner&sort=full_name&per_page=100&page=2": {
+      "status": 200,
+      "headers": {
+        "link": "<{base}/users/fixture-owner/repos?type=owner&sort=full_name&per_page=100>; rel=\"first\""
+      },
+      "body": [
+        {
+          "name": "delta",
+          "full_name": "fixture-owner/delta",
+          "html_url": "https://github.com/fixture-owner/delta",
+          "description": "A described repository",
+          "topics": [
+            "rust",
+            "cli"
+          ],
+          "fork": false,
+          "archived": false,
+          "default_branch": "main",
+          "pushed_at": "2025-12-03T00:00:00Z",
+          "license": {
+            "key": "mit",
+            "name": "MIT License",
+            "spdx_id": "MIT"
+          }
+        },
+        {
+          "name": "epsilon",
+          "full_name": "fixture-owner/epsilon",
+          "html_url": "https://github.com/fixture-owner/epsilon",
+          "description": "A described repository",
+          "topics": [
+            "rust",
+            "cli"
+          ],
+          "fork": false,
+          "archived": false,
+          "default_branch": "main",
+          "pushed_at": "2025-12-02T23:59:59Z",
+          "license": {
+            "key": "mit",
+            "name": "MIT License",
+            "spdx_id": "MIT"
+          }
+        },
+        {
+          "name": "zeta",
+          "full_name": "fixture-owner/zeta",
+          "html_url": "https://github.com/fixture-owner/zeta",
+          "description": "A described repository",
+          "topics": [
+            "rust",
+            "cli"
+          ],
+          "fork": true,
+          "archived": false,
+          "default_branch": "main",
+          "pushed_at": "2026-11-20T10:00:00Z",
+          "license": {
+            "key": "mit",
+            "name": "MIT License",
+            "spdx_id": "MIT"
+          }
+        }
+      ]
+    },
+    "/repos/fixture-owner/alpha/readme": {
+      "status": 200,
+      "headers": {},
+      "body": "# Title\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\n"
+    },
+    "/repos/fixture-owner/alpha/rules/branches/main": {
+      "status": 200,
+      "headers": {},
+      "body": [
+        {
+          "type": "pull_request",
+          "ruleset_source_type": "Repository"
+        }
+      ]
+    },
+    "/repos/fixture-owner/alpha/branches/main/protection": {
+      "status": 404,
+      "headers": {},
+      "body": {
+        "message": "Not Found"
+      }
+    },
+    "/repos/fixture-owner/beta/readme": {
+      "status": 404,
+      "headers": {},
+      "body": {
+        "message": "Not Found"
+      }
+    },
+    "/repos/fixture-owner/beta/rules/branches/main": {
+      "status": 200,
+      "headers": {},
+      "body": []
+    },
+    "/repos/fixture-owner/beta/branches/main/protection": {
+      "status": 404,
+      "headers": {},
+      "body": {
+        "message": "Branch not protected"
+      }
+    },
+    "/repos/fixture-owner/gamma/readme": {
+      "status": 200,
+      "headers": {},
+      "body": "# Title\nline 1\nline 2\n"
+    },
+    "/repos/fixture-owner/gamma/rules/branches/main": {
+      "status": 403,
+      "headers": {},
+      "body": {
+        "message": "Forbidden"
+      }
+    },
+    "/repos/fixture-owner/gamma/branches/main/protection": {
+      "status": 403,
+      "headers": {},
+      "body": {
+        "message": "Resource not accessible by personal access token"
+      }
+    },
+    "/repos/fixture-owner/delta/readme": {
+      "status": 200,
+      "headers": {},
+      "body": "# Title\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\n"
+    },
+    "/repos/fixture-owner/delta/rules/branches/main": {
+      "status": 200,
+      "headers": {},
+      "body": []
+    },
+    "/repos/fixture-owner/delta/branches/main/protection": {
+      "status": 200,
+      "headers": {},
+      "body": {
+        "url": "https://api.github.com/repos/x/branches/main/protection"
+      }
+    },
+    "/repos/fixture-owner/epsilon/readme": {
+      "status": 200,
+      "headers": {},
+      "body": "# Title\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\n"
+    },
+    "/repos/fixture-owner/epsilon/rules/branches/main": {
+      "status": 200,
+      "headers": {},
+      "body": []
+    },
+    "/repos/fixture-owner/epsilon/branches/main/protection": {
+      "status": 200,
+      "headers": {},
+      "body": {
+        "url": "https://api.github.com/repos/x/branches/main/protection"
+      }
+    },
+    "/repos/fixture-owner/zeta/readme": {
+      "status": 200,
+      "headers": {},
+      "body": "# Title\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\n"
+    },
+    "/repos/fixture-owner/zeta/rules/branches/main": {
+      "status": 200,
+      "headers": {},
+      "body": []
+    },
+    "/repos/fixture-owner/zeta/branches/main/protection": {
+      "status": 200,
+      "headers": {},
+      "body": {
+        "url": "https://api.github.com/repos/x/branches/main/protection"
+      }
+    }
+  }
+}
