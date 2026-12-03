@@ -100,9 +100,9 @@ fn unreachable_api_exits_2() {
 #[test]
 fn the_token_is_sent_as_a_header_and_never_printed() {
     let server = support::serve("clean");
-    let secret = "not-a-real-token-value";
+    let sentinel = "sentinel-value-for-header";
     let output = cli(&server.url)
-        .env("GITHUB_TOKEN", secret)
+        .env("GITHUB_TOKEN", sentinel)
         .args([
             "--owner",
             "fixture-owner",
@@ -114,14 +114,14 @@ fn the_token_is_sent_as_a_header_and_never_printed() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
-    assert!(!String::from_utf8_lossy(&output.stdout).contains(secret));
-    assert!(!String::from_utf8_lossy(&output.stderr).contains(secret));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains(sentinel));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(sentinel));
     let requests = server.requests.lock().unwrap();
     assert!(!requests.is_empty());
     assert!(requests.iter().all(|headers| {
         headers
             .iter()
-            .any(|h| h == &format!("authorization: bearer {secret}"))
+            .any(|h| h == &format!("authorization: bearer {sentinel}"))
     }));
 }
 
