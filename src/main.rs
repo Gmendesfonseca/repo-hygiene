@@ -2,23 +2,33 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::Result;
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::error::ErrorKind;
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
 use repo_hygiene::build_checks;
 use repo_hygiene::checks::Severity;
 use repo_hygiene::checks::metadata::{MetadataSource, parse_slug};
 use repo_hygiene::checks::readme::DEFAULT_MIN_LINES;
 use repo_hygiene::context::Context;
+use repo_hygiene::github_api::parse_login;
+use repo_hygiene::owner::DEFAULT_STALE_DAYS;
 use repo_hygiene::report::Report;
 
 const EXIT_FINDINGS: u8 = 1;
 const EXIT_ERROR: u8 = 2;
 
 #[derive(Parser)]
-#[command(version, about = "Audit a git repository's public-readiness")]
+#[command(
+    version,
+    about = "Audit a git repository's public-readiness",
+    args_conflicts_with_subcommands = true
+)]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
+
+    #[command(flatten)]
+    owner: OwnerArgs,
 }
 
 #[derive(Subcommand)]
@@ -49,6 +59,33 @@ struct CheckArgs {
     github: Option<String>,
 }
 
+/// Audit every public repository of a GitHub user or organization (API only).
+#[derive(Args)]
+struct OwnerArgs {
+    /// GitHub user or organization to audit; reads GITHUB_TOKEN if set
+    #[arg(long, value_name = "LOGIN", value_parser = parse_login)]
+    owner: Option<String>,
+
+    #[arg(long, value_enum, default_value_t = Format::Text, requires = "owner")]
+    format: Format,
+
+    /// Lowest severity that makes the exit code 1
+    #[arg(long, value_enum, default_value_t = FailOn::Error, requires = "owner")]
+    fail_on: FailOn,
+
+    /// Minimum number of lines a README should have
+    #[arg(long, default_value_t = DEFAULT_MIN_LINES, requires = "owner")]
+    min_readme_lines: usize,
+
+    /// Warn when the last push is more than this many days ago
+    #[arg(long, default_value_t = DEFAULT_STALE_DAYS, requires = "owner")]
+    stale_days: u32,
+
+    /// Also audit forks, which are skipped by default
+    #[arg(long, requires = "owner")]
+    include_forks: bool,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Format {
     Text,
@@ -72,8 +109,17 @@ impl From<FailOn> for Severity {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let Command::Check(args) = cli.command;
-    match check(args) {
+    let result = match (cli.command, cli.owner.owner.is_some()) {
+        (Some(Command::Check(args)), _) => check(args),
+        (None, true) => audit_owner(cli.owner),
+        (None, false) => Cli::command()
+            .error(
+                ErrorKind::MissingSubcommand,
+                "give a subcommand (`check`) or --owner <LOGIN>",
+            )
+            .exit(),
+    };
+    match result {
         Ok(true) => ExitCode::from(EXIT_FINDINGS),
         Ok(false) => ExitCode::SUCCESS,
         Err(err) => {
@@ -110,4 +156,34 @@ fn github_source() -> Result<Box<dyn MetadataSource>> {
 #[cfg(not(feature = "github"))]
 fn github_source() -> Result<Box<dyn MetadataSource>> {
     anyhow::bail!("--github needs a build with the `github` cargo feature")
+}
+
+#[cfg(feature = "github")]
+fn audit_owner(args: OwnerArgs) -> Result<bool> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use repo_hygiene::github_api::{GithubClient, HttpTransport, api_url_from_env};
+    use repo_hygiene::owner::{AuditOptions, audit_owner};
+
+    let owner = args.owner.expect("checked by the caller");
+    let base = api_url_from_env();
+    let client = GithubClient::new(HttpTransport::from_env(&base), base);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
+    let options = AuditOptions {
+        now,
+        stale_days: args.stale_days,
+        min_readme_lines: args.min_readme_lines,
+        include_forks: args.include_forks,
+    };
+    let report = audit_owner(&client, &owner, &options)?;
+    match args.format {
+        Format::Text => print!("{}", report.to_text()),
+        Format::Json => println!("{}", report.to_json()),
+    }
+    Ok(report.has_findings_at_or_above(args.fail_on.into()))
+}
+
+#[cfg(not(feature = "github"))]
+fn audit_owner(_args: OwnerArgs) -> Result<bool> {
+    anyhow::bail!("--owner needs a build with the `github` cargo feature")
 }
