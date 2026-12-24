@@ -118,7 +118,7 @@ impl<T: Transport> GithubApi for GithubClient<T> {
             let Some(next) = response.link.as_deref().and_then(next_link) else {
                 return Ok(repos);
             };
-            if !next.starts_with(&self.base) {
+            if !is_under_base(&next, &self.base) {
                 bail!("GitHub returned a pagination link outside {}", self.base);
             }
             url = next;
@@ -159,6 +159,14 @@ impl<T: Transport> GithubApi for GithubClient<T> {
             _ => Err(self.unexpected(&url, &response)),
         }
     }
+}
+
+/// Whether `url` points at the API rooted at `base`. A bare prefix is not
+/// enough: `api.github.com.evil.example` starts with `api.github.com`, so the
+/// prefix has to end where a path or query begins.
+fn is_under_base(url: &str, base: &str) -> bool {
+    url.strip_prefix(base.trim_end_matches('/'))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?']))
 }
 
 fn has_rules(body: &str) -> bool {
@@ -223,7 +231,7 @@ mod http {
 
     use anyhow::{Context as _, Result};
 
-    use super::{DEFAULT_API_URL, Response, Transport};
+    use super::{DEFAULT_API_URL, Response, Transport, is_under_base};
 
     /// `GITHUB_API_URL` when set (GitHub Enterprise, or a local server in tests).
     pub fn api_url_from_env() -> String {
@@ -264,7 +272,7 @@ mod http {
                 .header("User-Agent", "repo-hygiene")
                 .header("Accept", accept)
                 .header("X-GitHub-Api-Version", "2022-11-28");
-            if let (Some(token), true) = (&self.token, url.starts_with(&self.base)) {
+            if let (Some(token), true) = (&self.token, is_under_base(url, &self.base)) {
                 request = request.header("Authorization", format!("Bearer {token}"));
             }
             let mut response = request
@@ -294,6 +302,49 @@ mod http {
             })
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::thread;
+
+        use super::*;
+
+        /// Whether a transport configured for `/api/v3` sent the token to `path`.
+        fn sends_token_to(path: &str) -> bool {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let origin = format!("http://{}", listener.local_addr().unwrap());
+            let server = thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let headers: Vec<String> = BufReader::new(&stream)
+                    .lines()
+                    .map(|line| line.unwrap().to_lowercase())
+                    .take_while(|line| !line.is_empty())
+                    .collect();
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .unwrap();
+                headers
+            });
+            let transport = HttpTransport {
+                agent: ureq::Agent::new_with_defaults(),
+                base: format!("{origin}/api/v3"),
+                token: Some("sentinel".to_string()),
+            };
+            transport
+                .get(&format!("{origin}{path}"), "application/json")
+                .unwrap();
+            let headers = server.join().unwrap();
+            headers.iter().any(|h| h.starts_with("authorization:"))
+        }
+
+        #[test]
+        fn token_goes_only_to_urls_under_the_api_base() {
+            assert!(sends_token_to("/api/v3/repos/o/r"));
+            assert!(!sends_token_to("/api/v3evil/repos/o/r"));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -309,6 +360,23 @@ mod tests {
         );
         assert_eq!(next_link(r#"<https://a/x?page=1>; rel="prev""#), None);
         assert_eq!(next_link(""), None);
+    }
+
+    #[test]
+    fn only_urls_under_the_api_base_are_accepted() {
+        let public = DEFAULT_API_URL;
+        assert!(is_under_base("https://api.github.com/x?page=2", public));
+        assert!(is_under_base("https://api.github.com?page=2", public));
+        assert!(!is_under_base("https://api.github.com.evil.example/x", public));
+        assert!(!is_under_base("https://api.github.com@evil.example/", public));
+        assert!(!is_under_base("https://api.github.com:8443/x", public));
+        assert!(!is_under_base("http://api.github.com/x", public));
+
+        for base in ["https://ghe.example/api/v3", "https://ghe.example/api/v3/"] {
+            assert!(is_under_base("https://ghe.example/api/v3/users", base));
+            assert!(!is_under_base("https://ghe.example/api/v3evil", base));
+            assert!(!is_under_base("https://ghe.example/api", base));
+        }
     }
 
     #[test]

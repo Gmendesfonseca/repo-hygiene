@@ -240,6 +240,12 @@ fn pagination_links_to_other_hosts_are_not_followed() {
 }
 
 #[test]
+fn pagination_links_to_look_alike_hosts_are_not_followed() {
+    let err = run("lookalike_link", &options()).unwrap_err().to_string();
+    assert!(err.contains("pagination link outside"), "{err}");
+}
+
+#[test]
 fn text_table_has_a_row_per_repo_details_and_a_summary() {
     let text = mixed().to_text();
     assert!(text.starts_with("repo-hygiene: fixture-owner (5 repositories, stale after 365 days)"));
