@@ -7,6 +7,18 @@ use crate::context::Context;
 
 pub const SCHEMA_VERSION: u32 = 1;
 
+/// What the CLI needs from a report, whichever mode produced it.
+pub trait Render: Serialize {
+    fn to_text(&self) -> String;
+
+    /// True when anything is at or above `threshold`.
+    fn has_findings_at_or_above(&self, threshold: Severity) -> bool;
+
+    fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).expect("report serializes to JSON")
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct CheckResult {
     pub name: String,
@@ -53,20 +65,17 @@ impl Report {
             checks: results,
         }
     }
+}
 
-    /// True when any finding is at or above `threshold`.
-    pub fn has_findings_at_or_above(&self, threshold: Severity) -> bool {
+impl Render for Report {
+    fn has_findings_at_or_above(&self, threshold: Severity) -> bool {
         self.checks
             .iter()
             .flat_map(|c| &c.findings)
             .any(|f| f.severity >= threshold)
     }
 
-    pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).expect("report serializes to JSON")
-    }
-
-    pub fn to_text(&self) -> String {
+    fn to_text(&self) -> String {
         let mut out = format!("repo-hygiene: {}\n\n", self.path);
         for check in &self.checks {
             for finding in &check.findings {
@@ -88,9 +97,9 @@ impl Report {
             out,
             "\nSummary: {} {}, {} {}\n",
             self.summary.errors,
-            plural(self.summary.errors, "error"),
+            plural(self.summary.errors, "error", "errors"),
             self.summary.warnings,
-            plural(self.summary.warnings, "warning"),
+            plural(self.summary.warnings, "warning", "warnings"),
         );
         out
     }
@@ -104,12 +113,8 @@ fn location(finding: &Finding) -> String {
     }
 }
 
-fn plural(count: usize, word: &str) -> String {
-    if count == 1 {
-        word.to_string()
-    } else {
-        format!("{word}s")
-    }
+pub(crate) fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
+    if count == 1 { one } else { many }
 }
 
 #[cfg(test)]

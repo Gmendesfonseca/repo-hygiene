@@ -12,7 +12,7 @@ use repo_hygiene::checks::readme::DEFAULT_MIN_LINES;
 use repo_hygiene::context::Context;
 use repo_hygiene::github_api::parse_login;
 use repo_hygiene::owner::DEFAULT_STALE_DAYS;
-use repo_hygiene::report::Report;
+use repo_hygiene::report::{Render, Report};
 
 const EXIT_FINDINGS: u8 = 1;
 const EXIT_ERROR: u8 = 2;
@@ -139,11 +139,16 @@ fn check(args: CheckArgs) -> Result<bool> {
     let checks = build_checks(&ctx, args.min_readme_lines, metadata)?;
     let report = Report::run(&args.path.display().to_string(), &ctx, &checks);
 
-    match args.format {
+    Ok(emit(&report, args.format, args.fail_on))
+}
+
+/// Prints the report and returns whether it reaches the `--fail-on` level.
+fn emit(report: &impl Render, format: Format, fail_on: FailOn) -> bool {
+    match format {
         Format::Text => print!("{}", report.to_text()),
         Format::Json => println!("{}", report.to_json()),
     }
-    Ok(report.has_findings_at_or_above(args.fail_on.into()))
+    report.has_findings_at_or_above(fail_on.into())
 }
 
 #[cfg(feature = "github")]
@@ -181,11 +186,7 @@ fn audit_owner(args: OwnerArgs) -> Result<bool> {
         include_forks: args.include_forks,
     };
     let report = audit_owner(&client, &owner, &options)?;
-    match args.format {
-        Format::Text => print!("{}", report.to_text()),
-        Format::Json => println!("{}", report.to_json()),
-    }
-    Ok(report.has_findings_at_or_above(args.fail_on.into()))
+    Ok(emit(&report, args.format, args.fail_on))
 }
 
 #[cfg(not(feature = "github"))]

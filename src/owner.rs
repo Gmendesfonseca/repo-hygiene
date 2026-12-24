@@ -8,6 +8,7 @@ use serde::Serialize;
 use crate::checks::Severity;
 use crate::checks::metadata::missing_fields;
 use crate::github_api::{ApiRepo, GithubApi, Protection};
+use crate::report::{Render, plural};
 use crate::timeutil::parse_utc;
 
 pub const SCHEMA_VERSION: u32 = 1;
@@ -33,6 +34,18 @@ pub enum Status {
     Skipped,
     Warning,
     Error,
+}
+
+impl Status {
+    /// The level `--fail-on` compares against; `None` never fails a run.
+    fn severity(self) -> Option<Severity> {
+        match self {
+            Status::Pass | Status::Skipped => None,
+            Status::Info => Some(Severity::Info),
+            Status::Warning => Some(Severity::Warning),
+            Status::Error => Some(Severity::Error),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -260,24 +273,16 @@ fn stale_check(repo: &ApiRepo, options: &AuditOptions) -> CheckResult {
     }
 }
 
-impl OwnerReport {
-    pub fn has_findings_at_or_above(&self, threshold: Severity) -> bool {
-        let lowest = match threshold {
-            Severity::Error => Status::Error,
-            Severity::Warning => Status::Warning,
-            Severity::Info => Status::Info,
-        };
+impl Render for OwnerReport {
+    fn has_findings_at_or_above(&self, threshold: Severity) -> bool {
         self.repos
             .iter()
             .flat_map(|r| &r.checks)
-            .any(|c| c.status >= lowest && c.status != Status::Skipped)
+            .filter_map(|c| c.status.severity())
+            .any(|severity| severity >= threshold)
     }
 
-    pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).expect("report serializes to JSON")
-    }
-
-    pub fn to_text(&self) -> String {
+    fn to_text(&self) -> String {
         let mut out = format!(
             "repo-hygiene: {} ({} {}, stale after {} days)\n\n",
             self.owner,
@@ -358,8 +363,4 @@ fn symbol(status: Status) -> &'static str {
         Status::Warning => "⚠",
         Status::Error => "✗",
     }
-}
-
-fn plural(count: usize, one: &str, many: &str) -> String {
-    if count == 1 { one } else { many }.to_string()
 }

@@ -3,6 +3,7 @@ mod support;
 use repo_hygiene::checks::Severity;
 use repo_hygiene::github_api::{DEFAULT_API_URL, GithubClient};
 use repo_hygiene::owner::{AuditOptions, OwnerReport, RepoAudit, Status, audit_owner};
+use repo_hygiene::report::Render;
 use support::Fixtures;
 
 const OWNER: &str = "fixture-owner";
