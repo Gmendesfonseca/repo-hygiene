@@ -3,6 +3,7 @@ mod support;
 use repo_hygiene::checks::Severity;
 use repo_hygiene::github_api::{DEFAULT_API_URL, GithubClient};
 use repo_hygiene::owner::{AuditOptions, OwnerReport, RepoAudit, Status, audit_owner};
+use repo_hygiene::report::Render;
 use support::Fixtures;
 
 const OWNER: &str = "fixture-owner";
@@ -236,6 +237,12 @@ fn server_errors_name_the_status() {
 #[test]
 fn pagination_links_to_other_hosts_are_not_followed() {
     let err = run("foreign_link", &options()).unwrap_err().to_string();
+    assert!(err.contains("pagination link outside"), "{err}");
+}
+
+#[test]
+fn pagination_links_to_look_alike_hosts_are_not_followed() {
+    let err = run("lookalike_link", &options()).unwrap_err().to_string();
     assert!(err.contains("pagination link outside"), "{err}");
 }
 

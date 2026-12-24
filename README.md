@@ -88,7 +88,9 @@ repo-hygiene check . --fail-on warn
 ```
 
 Check GitHub metadata. `GITHUB_TOKEN` is read from the environment if set (it
-raises the rate limit and allows private repositories) and is never printed:
+raises the rate limit and allows private repositories), is sent only to the API
+and is never printed. `GITHUB_API_URL` points the client at a GitHub Enterprise
+server:
 
 ```sh
 repo-hygiene check . --github owner/repo
@@ -107,10 +109,11 @@ pagination) and runs the [owner mode checks](#owner-mode-checks) on each one.
 Forks are skipped unless `--include-forks` is given. Archived repositories are
 always audited, reported as `info`, and exempt from the stale check. Needs a
 build with the `github` feature, which is the default. It sends `GITHUB_TOKEN`
-as a bearer token when set and never prints it; without a token the API allows
+as a bearer token when set, only to URLs under the API base, and never prints it;
+without a token the API allows
 60 requests an hour and up to three are used per repository, so a token is
-needed for more than a handful of repositories. `GITHUB_API_URL` points the
-client at a GitHub Enterprise server.
+needed for more than a handful of repositories. `GITHUB_API_URL` works as it
+does for `check --github`.
 
 A branch whose protection settings GitHub will not show to the caller is
 reported as `skipped` with the reason, never as a failure. See
@@ -314,11 +317,10 @@ cargo test --all-features
 cargo run -- check .
 ```
 
-Tests never use the network: the GitHub lookup sits behind a `MetadataSource`
-trait and tests use a fake. The owner audit goes through a `Transport` trait
-replayed from recorded responses in `tests/fixtures/github/`, and the CLI tests
-serve the same files from a local server through `GITHUB_API_URL`. Fake
-credentials in tests are assembled at runtime. See
+Tests never use the network: both modes reach GitHub through one client behind a
+`Transport` trait, replayed from recorded responses in `tests/fixtures/github/`,
+and the CLI tests serve the same files from a local server through
+`GITHUB_API_URL`. Fake credentials in tests are assembled at runtime. See
 [docs/adr/0001-why-rust.md](docs/adr/0001-why-rust.md) for why this is in Rust
 and [docs/adr/0002-owner-audit-via-api.md](docs/adr/0002-owner-audit-via-api.md)
 for the owner audit.

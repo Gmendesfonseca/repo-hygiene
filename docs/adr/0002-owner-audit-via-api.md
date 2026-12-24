@@ -33,7 +33,7 @@ cheaper source of truth, and it has to say clearly what it could not see.
   the exit code depend on the token's permissions. It is shown as `skipped`
   with the reason and never counts toward the exit code.
 - **Rate limits and auth.** `GITHUB_TOKEN` is sent as a bearer token only to
-  the API host and never printed. Unauthenticated callers get 60 requests per
+  URLs under the API base and never printed. Unauthenticated callers get 60 requests per
   hour, so a larger owner needs a token. A 429, or a 403 with no requests
   remaining, aborts the run with exit 2, the reset time and the advice to set a
   token. A partial report could be mistaken for a clean one.
@@ -41,7 +41,7 @@ cheaper source of truth, and it has to say clearly what it could not see.
   typed `GithubApi`. Tests replay recorded responses from
   `tests/fixtures/github/`, inject the current time, and the CLI tests serve
   the same files from a local server through `GITHUB_API_URL`. A pagination link
-  that points to another host is refused, so the token cannot leak through it.
+  that leaves the API base is refused, so the token cannot leak through it.
 - **Stale.** More than `--stale-days` whole days since the last push, strictly:
   a push exactly that long ago is still fresh. Archived repositories are
   exempt because they are frozen on purpose.

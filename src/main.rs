@@ -7,12 +7,12 @@ use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
 use repo_hygiene::build_checks;
 use repo_hygiene::checks::Severity;
-use repo_hygiene::checks::metadata::{MetadataSource, parse_slug};
+use repo_hygiene::checks::metadata::{MetadataCheck, MetadataSource, parse_slug};
 use repo_hygiene::checks::readme::DEFAULT_MIN_LINES;
 use repo_hygiene::context::Context;
 use repo_hygiene::github_api::parse_login;
 use repo_hygiene::owner::DEFAULT_STALE_DAYS;
-use repo_hygiene::report::Report;
+use repo_hygiene::report::{Render, Report};
 
 const EXIT_FINDINGS: u8 = 1;
 const EXIT_ERROR: u8 = 2;
@@ -37,12 +37,10 @@ enum Command {
     Check(CheckArgs),
 }
 
+// Plain comments here: a doc comment on a flattened struct replaces the help text
+// of the command that includes it.
 #[derive(Args)]
-struct CheckArgs {
-    /// Repository directory
-    #[arg(default_value = ".")]
-    path: PathBuf,
-
+struct CommonArgs {
     #[arg(long, value_enum, default_value_t = Format::Text)]
     format: Format,
 
@@ -53,6 +51,16 @@ struct CheckArgs {
     /// Minimum number of lines a README should have
     #[arg(long, default_value_t = DEFAULT_MIN_LINES)]
     min_readme_lines: usize,
+}
+
+#[derive(Args)]
+struct CheckArgs {
+    /// Repository directory
+    #[arg(default_value = ".")]
+    path: PathBuf,
+
+    #[command(flatten)]
+    common: CommonArgs,
 
     /// Also check the description and topics of a GitHub repository (owner/repo)
     #[arg(long, value_name = "OWNER/REPO", value_parser = parse_slug)]
@@ -61,21 +69,18 @@ struct CheckArgs {
 
 /// Audit every public repository of a GitHub user or organization (API only).
 #[derive(Args)]
+#[command(
+    mut_arg("format", |arg| arg.requires("owner")),
+    mut_arg("fail_on", |arg| arg.requires("owner")),
+    mut_arg("min_readme_lines", |arg| arg.requires("owner"))
+)]
 struct OwnerArgs {
     /// GitHub user or organization to audit; reads GITHUB_TOKEN if set
     #[arg(long, value_name = "LOGIN", value_parser = parse_login)]
     owner: Option<String>,
 
-    #[arg(long, value_enum, default_value_t = Format::Text, requires = "owner")]
-    format: Format,
-
-    /// Lowest severity that makes the exit code 1
-    #[arg(long, value_enum, default_value_t = FailOn::Error, requires = "owner")]
-    fail_on: FailOn,
-
-    /// Minimum number of lines a README should have
-    #[arg(long, default_value_t = DEFAULT_MIN_LINES, requires = "owner")]
-    min_readme_lines: usize,
+    #[command(flatten)]
+    common: CommonArgs,
 
     /// Warn when the last push is more than this many days ago
     #[arg(long, default_value_t = DEFAULT_STALE_DAYS, requires = "owner")]
@@ -132,25 +137,37 @@ fn main() -> ExitCode {
 /// Returns whether the run found anything at or above the `--fail-on` level.
 fn check(args: CheckArgs) -> Result<bool> {
     let ctx = Context::new(&args.path)?;
-    let metadata = match args.github {
-        Some(repo) => Some((repo, github_source()?)),
-        None => None,
-    };
-    let checks = build_checks(&ctx, args.min_readme_lines, metadata)?;
+    let metadata = args
+        .github
+        .map(|repo| github_source().map(|source| MetadataCheck::new(repo, source)))
+        .transpose()?;
+    let checks = build_checks(&ctx, args.common.min_readme_lines, metadata)?;
     let report = Report::run(&args.path.display().to_string(), &ctx, &checks);
 
+    Ok(emit(&report, args.common))
+}
+
+/// Prints the report and returns whether it reaches the `--fail-on` level.
+fn emit(report: &impl Render, args: CommonArgs) -> bool {
     match args.format {
         Format::Text => print!("{}", report.to_text()),
         Format::Json => println!("{}", report.to_json()),
     }
-    Ok(report.has_findings_at_or_above(args.fail_on.into()))
+    report.has_findings_at_or_above(args.fail_on.into())
+}
+
+#[cfg(feature = "github")]
+fn github_client() -> repo_hygiene::github_api::GithubClient<repo_hygiene::github_api::HttpTransport>
+{
+    use repo_hygiene::github_api::{GithubClient, HttpTransport, api_url_from_env};
+
+    let base = api_url_from_env();
+    GithubClient::new(HttpTransport::from_env(&base), base)
 }
 
 #[cfg(feature = "github")]
 fn github_source() -> Result<Box<dyn MetadataSource>> {
-    Ok(Box::new(
-        repo_hygiene::checks::metadata::GithubSource::from_env(),
-    ))
+    Ok(Box::new(github_client()))
 }
 
 #[cfg(not(feature = "github"))]
@@ -162,25 +179,19 @@ fn github_source() -> Result<Box<dyn MetadataSource>> {
 fn audit_owner(args: OwnerArgs) -> Result<bool> {
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use repo_hygiene::github_api::{GithubClient, HttpTransport, api_url_from_env};
     use repo_hygiene::owner::{AuditOptions, audit_owner};
 
     let owner = args.owner.expect("checked by the caller");
-    let base = api_url_from_env();
-    let client = GithubClient::new(HttpTransport::from_env(&base), base);
+    let client = github_client();
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
     let options = AuditOptions {
         now,
         stale_days: args.stale_days,
-        min_readme_lines: args.min_readme_lines,
+        min_readme_lines: args.common.min_readme_lines,
         include_forks: args.include_forks,
     };
     let report = audit_owner(&client, &owner, &options)?;
-    match args.format {
-        Format::Text => print!("{}", report.to_text()),
-        Format::Json => println!("{}", report.to_json()),
-    }
-    Ok(report.has_findings_at_or_above(args.fail_on.into()))
+    Ok(emit(&report, args.common))
 }
 
 #[cfg(not(feature = "github"))]

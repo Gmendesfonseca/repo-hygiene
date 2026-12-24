@@ -1,0 +1,31 @@
+{
+  "routes": {
+    "/repos/fixture-owner/complete": {
+      "status": 200,
+      "body": {
+        "name": "complete",
+        "html_url": "https://github.com/fixture-owner/complete",
+        "description": "A described repository",
+        "topics": ["rust", "cli"]
+      }
+    },
+    "/repos/fixture-owner/bare": {
+      "status": 200,
+      "body": {
+        "name": "bare",
+        "html_url": "https://github.com/fixture-owner/bare",
+        "description": "  ",
+        "topics": []
+      }
+    },
+    "/repos/fixture-owner/gone": {
+      "status": 404,
+      "body": { "message": "Not Found" }
+    },
+    "/repos/fixture-owner/limited": {
+      "status": 403,
+      "headers": { "x-ratelimit-remaining": "0" },
+      "body": { "message": "API rate limit exceeded" }
+    }
+  }
+}

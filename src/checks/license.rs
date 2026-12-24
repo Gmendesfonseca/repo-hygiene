@@ -12,7 +12,15 @@ impl Check for LicenseCheck {
         let Some(file) = ctx.find_root_file(is_license_name) else {
             return vec![Finding::error("no LICENSE or COPYING file found")];
         };
-        let text = ctx.read_to_string(&file).unwrap_or_default();
+        let text = match ctx.read_to_string(&file) {
+            Ok(text) => text,
+            Err(err) => {
+                return vec![
+                    Finding::warning(format!("license file could not be read: {err:#}"))
+                        .in_file(file),
+                ];
+            }
+        };
         match detect_spdx(&text) {
             Some(id) => vec![Finding::info(format!("detected {id}")).in_file(file)],
             None => vec![
@@ -90,6 +98,22 @@ mod tests {
         assert_eq!(findings[0].severity, Severity::Info);
         assert!(findings[0].message.contains("GPL-3.0"));
         assert_eq!(findings[0].file.as_deref(), Some("COPYING"));
+    }
+
+    #[test]
+    fn unreadable_license_says_so() {
+        let (dir, _) = fixture(&[]);
+        std::fs::write(dir.path().join("LICENSE"), [0xff, 0xfe]).unwrap();
+        let ctx = Context::new(dir.path()).unwrap();
+
+        let findings = LicenseCheck.run(&ctx);
+
+        assert_eq!(findings[0].severity, Severity::Warning);
+        assert!(
+            findings[0].message.contains("could not be read"),
+            "{}",
+            findings[0].message
+        );
     }
 
     #[test]

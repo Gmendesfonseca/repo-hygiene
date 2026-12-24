@@ -126,6 +126,27 @@ fn the_token_is_sent_as_a_header_and_never_printed() {
 }
 
 #[test]
+fn check_reads_github_metadata_from_the_configured_api() {
+    let server = support::serve("single_repo");
+    let dir = tempfile::tempdir().unwrap();
+    cli(&server.url)
+        .env("GITHUB_TOKEN", "sentinel-value-for-header")
+        .args(["check", "--github", "fixture-owner/bare"])
+        .arg(dir.path())
+        .assert()
+        .stdout(predicate::str::contains(
+            "fixture-owner/bare has no description",
+        ))
+        .stdout(predicate::str::contains("fixture-owner/bare has no topics"));
+    let requests = server.requests.lock().unwrap();
+    assert!(
+        requests[0]
+            .iter()
+            .any(|h| h == "authorization: bearer sentinel-value-for-header")
+    );
+}
+
+#[test]
 fn owner_flags_without_owner_exit_2() {
     Command::cargo_bin("repo-hygiene")
         .unwrap()
