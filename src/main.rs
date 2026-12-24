@@ -37,12 +37,10 @@ enum Command {
     Check(CheckArgs),
 }
 
+// Plain comments here: a doc comment on a flattened struct replaces the help text
+// of the command that includes it.
 #[derive(Args)]
-struct CheckArgs {
-    /// Repository directory
-    #[arg(default_value = ".")]
-    path: PathBuf,
-
+struct CommonArgs {
     #[arg(long, value_enum, default_value_t = Format::Text)]
     format: Format,
 
@@ -53,6 +51,16 @@ struct CheckArgs {
     /// Minimum number of lines a README should have
     #[arg(long, default_value_t = DEFAULT_MIN_LINES)]
     min_readme_lines: usize,
+}
+
+#[derive(Args)]
+struct CheckArgs {
+    /// Repository directory
+    #[arg(default_value = ".")]
+    path: PathBuf,
+
+    #[command(flatten)]
+    common: CommonArgs,
 
     /// Also check the description and topics of a GitHub repository (owner/repo)
     #[arg(long, value_name = "OWNER/REPO", value_parser = parse_slug)]
@@ -61,21 +69,18 @@ struct CheckArgs {
 
 /// Audit every public repository of a GitHub user or organization (API only).
 #[derive(Args)]
+#[command(
+    mut_arg("format", |arg| arg.requires("owner")),
+    mut_arg("fail_on", |arg| arg.requires("owner")),
+    mut_arg("min_readme_lines", |arg| arg.requires("owner"))
+)]
 struct OwnerArgs {
     /// GitHub user or organization to audit; reads GITHUB_TOKEN if set
     #[arg(long, value_name = "LOGIN", value_parser = parse_login)]
     owner: Option<String>,
 
-    #[arg(long, value_enum, default_value_t = Format::Text, requires = "owner")]
-    format: Format,
-
-    /// Lowest severity that makes the exit code 1
-    #[arg(long, value_enum, default_value_t = FailOn::Error, requires = "owner")]
-    fail_on: FailOn,
-
-    /// Minimum number of lines a README should have
-    #[arg(long, default_value_t = DEFAULT_MIN_LINES, requires = "owner")]
-    min_readme_lines: usize,
+    #[command(flatten)]
+    common: CommonArgs,
 
     /// Warn when the last push is more than this many days ago
     #[arg(long, default_value_t = DEFAULT_STALE_DAYS, requires = "owner")]
@@ -136,19 +141,19 @@ fn check(args: CheckArgs) -> Result<bool> {
         Some(repo) => Some((repo, github_source()?)),
         None => None,
     };
-    let checks = build_checks(&ctx, args.min_readme_lines, metadata)?;
+    let checks = build_checks(&ctx, args.common.min_readme_lines, metadata)?;
     let report = Report::run(&args.path.display().to_string(), &ctx, &checks);
 
-    Ok(emit(&report, args.format, args.fail_on))
+    Ok(emit(&report, args.common))
 }
 
 /// Prints the report and returns whether it reaches the `--fail-on` level.
-fn emit(report: &impl Render, format: Format, fail_on: FailOn) -> bool {
-    match format {
+fn emit(report: &impl Render, args: CommonArgs) -> bool {
+    match args.format {
         Format::Text => print!("{}", report.to_text()),
         Format::Json => println!("{}", report.to_json()),
     }
-    report.has_findings_at_or_above(fail_on.into())
+    report.has_findings_at_or_above(args.fail_on.into())
 }
 
 #[cfg(feature = "github")]
@@ -182,11 +187,11 @@ fn audit_owner(args: OwnerArgs) -> Result<bool> {
     let options = AuditOptions {
         now,
         stale_days: args.stale_days,
-        min_readme_lines: args.min_readme_lines,
+        min_readme_lines: args.common.min_readme_lines,
         include_forks: args.include_forks,
     };
     let report = audit_owner(&client, &owner, &options)?;
-    Ok(emit(&report, args.format, args.fail_on))
+    Ok(emit(&report, args.common))
 }
 
 #[cfg(not(feature = "github"))]
