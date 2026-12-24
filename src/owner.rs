@@ -6,6 +6,7 @@ use anyhow::Result;
 use serde::Serialize;
 
 use crate::checks::Severity;
+use crate::checks::metadata::missing_fields;
 use crate::github_api::{ApiRepo, GithubApi, Protection};
 use crate::timeutil::parse_utc;
 
@@ -179,17 +180,7 @@ fn license_check(repo: &ApiRepo) -> CheckResult {
 }
 
 fn metadata_check(repo: &ApiRepo) -> CheckResult {
-    let has_description = repo
-        .description
-        .as_deref()
-        .is_some_and(|d| !d.trim().is_empty());
-    let mut missing = Vec::new();
-    if !has_description {
-        missing.push("description");
-    }
-    if repo.topics.is_empty() {
-        missing.push("topics");
-    }
+    let missing = missing_fields(repo.description.as_deref(), &repo.topics);
     if missing.is_empty() {
         CheckResult::new(
             "metadata",

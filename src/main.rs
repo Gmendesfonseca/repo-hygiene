@@ -147,10 +147,17 @@ fn check(args: CheckArgs) -> Result<bool> {
 }
 
 #[cfg(feature = "github")]
+fn github_client() -> repo_hygiene::github_api::GithubClient<repo_hygiene::github_api::HttpTransport>
+{
+    use repo_hygiene::github_api::{GithubClient, HttpTransport, api_url_from_env};
+
+    let base = api_url_from_env();
+    GithubClient::new(HttpTransport::from_env(&base), base)
+}
+
+#[cfg(feature = "github")]
 fn github_source() -> Result<Box<dyn MetadataSource>> {
-    Ok(Box::new(
-        repo_hygiene::checks::metadata::GithubSource::from_env(),
-    ))
+    Ok(Box::new(github_client()))
 }
 
 #[cfg(not(feature = "github"))]
@@ -162,12 +169,10 @@ fn github_source() -> Result<Box<dyn MetadataSource>> {
 fn audit_owner(args: OwnerArgs) -> Result<bool> {
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use repo_hygiene::github_api::{GithubClient, HttpTransport, api_url_from_env};
     use repo_hygiene::owner::{AuditOptions, audit_owner};
 
     let owner = args.owner.expect("checked by the caller");
-    let base = api_url_from_env();
-    let client = GithubClient::new(HttpTransport::from_env(&base), base);
+    let client = github_client();
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
     let options = AuditOptions {
         now,

@@ -2,6 +2,7 @@ use anyhow::{Result, bail};
 
 use super::{Check, Finding};
 use crate::context::Context;
+use crate::github_api::{GithubApi, GithubClient, Transport};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoMetadata {
@@ -12,6 +13,30 @@ pub struct RepoMetadata {
 /// Where repository metadata comes from. Tests use a fake; the CLI uses the GitHub API.
 pub trait MetadataSource {
     fn fetch(&self, repo: &str) -> Result<RepoMetadata>;
+}
+
+impl<T: Transport> MetadataSource for GithubClient<T> {
+    fn fetch(&self, repo: &str) -> Result<RepoMetadata> {
+        let slug = parse_slug(repo)?;
+        let (owner, name) = slug.split_once('/').expect("a slug has a '/'");
+        let found = self.repo(owner, name)?;
+        Ok(RepoMetadata {
+            description: found.description,
+            topics: found.topics,
+        })
+    }
+}
+
+/// Which of the fields that introduce a repository are empty.
+pub fn missing_fields(description: Option<&str>, topics: &[String]) -> Vec<&'static str> {
+    let mut missing = Vec::new();
+    if description.is_none_or(|d| d.trim().is_empty()) {
+        missing.push("description");
+    }
+    if topics.is_empty() {
+        missing.push("topics");
+    }
+    missing
 }
 
 /// Accepts `owner/repo` made of letters, digits, `.`, `_` and `-`.
@@ -57,20 +82,11 @@ impl Check for MetadataCheck {
             }
         };
 
-        let mut findings = Vec::new();
-        let has_description = metadata
-            .description
-            .as_deref()
-            .is_some_and(|d| !d.trim().is_empty());
-        if !has_description {
-            findings.push(Finding::warning(format!(
-                "{} has no description",
-                self.repo
-            )));
-        }
-        if metadata.topics.is_empty() {
-            findings.push(Finding::warning(format!("{} has no topics", self.repo)));
-        }
+        let mut findings: Vec<Finding> =
+            missing_fields(metadata.description.as_deref(), &metadata.topics)
+                .into_iter()
+                .map(|field| Finding::warning(format!("{} has no {field}", self.repo)))
+                .collect();
         if findings.is_empty() {
             findings.push(Finding::info(format!(
                 "{} has a description and {} topics",
@@ -79,61 +95,6 @@ impl Check for MetadataCheck {
             )));
         }
         findings
-    }
-}
-
-#[cfg(feature = "github")]
-pub use github::GithubSource;
-
-#[cfg(feature = "github")]
-mod github {
-    use anyhow::{Context as _, Result};
-    use serde::Deserialize;
-
-    use super::{MetadataSource, RepoMetadata, parse_slug};
-
-    #[derive(Deserialize)]
-    struct ApiRepo {
-        description: Option<String>,
-        #[serde(default)]
-        topics: Vec<String>,
-    }
-
-    pub struct GithubSource {
-        token: Option<String>,
-    }
-
-    impl GithubSource {
-        /// Reads `GITHUB_TOKEN` from the environment; the token is only ever sent as a header.
-        pub fn from_env() -> Self {
-            Self {
-                token: std::env::var("GITHUB_TOKEN").ok().filter(|t| !t.is_empty()),
-            }
-        }
-    }
-
-    impl MetadataSource for GithubSource {
-        fn fetch(&self, repo: &str) -> Result<RepoMetadata> {
-            let slug = parse_slug(repo)?;
-            let mut request = ureq::get(format!("https://api.github.com/repos/{slug}"))
-                .header("User-Agent", "repo-hygiene")
-                .header("Accept", "application/vnd.github+json");
-            if let Some(token) = &self.token {
-                request = request.header("Authorization", format!("Bearer {token}"));
-            }
-            let body = request
-                .call()
-                .context("GitHub API request failed")?
-                .body_mut()
-                .read_to_string()
-                .context("reading GitHub API response")?;
-            let parsed: ApiRepo =
-                serde_json::from_str(&body).context("parsing GitHub API response")?;
-            Ok(RepoMetadata {
-                description: parsed.description,
-                topics: parsed.topics,
-            })
-        }
     }
 }
 

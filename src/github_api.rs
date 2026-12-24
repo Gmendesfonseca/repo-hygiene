@@ -61,6 +61,7 @@ pub enum Protection {
 
 pub trait GithubApi {
     fn list_public_repos(&self, owner: &str) -> Result<Vec<ApiRepo>>;
+    fn repo(&self, owner: &str, repo: &str) -> Result<ApiRepo>;
     /// `None` when the repository has no README.
     fn readme(&self, owner: &str, repo: &str) -> Result<Option<String>>;
     fn branch_protection(&self, owner: &str, repo: &str, branch: &str) -> Result<Protection>;
@@ -124,6 +125,15 @@ impl<T: Transport> GithubApi for GithubClient<T> {
             url = next;
         }
         bail!("more than {MAX_PAGES} pages of repositories, giving up")
+    }
+
+    fn repo(&self, owner: &str, repo: &str) -> Result<ApiRepo> {
+        let url = format!("{}/repos/{owner}/{repo}", self.base);
+        let response = self.get(&url, JSON_ACCEPT)?;
+        if response.status != 200 {
+            return Err(self.unexpected(&url, &response));
+        }
+        serde_json::from_str(&response.body).context("parsing the repository from GitHub")
     }
 
     fn readme(&self, owner: &str, repo: &str) -> Result<Option<String>> {
@@ -367,8 +377,14 @@ mod tests {
         let public = DEFAULT_API_URL;
         assert!(is_under_base("https://api.github.com/x?page=2", public));
         assert!(is_under_base("https://api.github.com?page=2", public));
-        assert!(!is_under_base("https://api.github.com.evil.example/x", public));
-        assert!(!is_under_base("https://api.github.com@evil.example/", public));
+        assert!(!is_under_base(
+            "https://api.github.com.evil.example/x",
+            public
+        ));
+        assert!(!is_under_base(
+            "https://api.github.com@evil.example/",
+            public
+        ));
         assert!(!is_under_base("https://api.github.com:8443/x", public));
         assert!(!is_under_base("http://api.github.com/x", public));
 
