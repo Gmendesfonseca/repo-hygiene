@@ -7,7 +7,7 @@ use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
 use repo_hygiene::build_checks;
 use repo_hygiene::checks::Severity;
-use repo_hygiene::checks::metadata::{MetadataSource, parse_slug};
+use repo_hygiene::checks::metadata::{MetadataCheck, MetadataSource, parse_slug};
 use repo_hygiene::checks::readme::DEFAULT_MIN_LINES;
 use repo_hygiene::context::Context;
 use repo_hygiene::github_api::parse_login;
@@ -137,10 +137,10 @@ fn main() -> ExitCode {
 /// Returns whether the run found anything at or above the `--fail-on` level.
 fn check(args: CheckArgs) -> Result<bool> {
     let ctx = Context::new(&args.path)?;
-    let metadata = match args.github {
-        Some(repo) => Some((repo, github_source()?)),
-        None => None,
-    };
+    let metadata = args
+        .github
+        .map(|repo| github_source().map(|source| MetadataCheck::new(repo, source)))
+        .transpose()?;
     let checks = build_checks(&ctx, args.common.min_readme_lines, metadata)?;
     let report = Report::run(&args.path.display().to_string(), &ctx, &checks);
 
