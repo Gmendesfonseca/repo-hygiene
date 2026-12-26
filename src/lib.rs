@@ -2,6 +2,7 @@
 
 pub mod checks;
 pub mod context;
+mod git;
 pub mod github_api;
 pub mod owner;
 pub mod report;
