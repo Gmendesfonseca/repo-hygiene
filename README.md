@@ -2,7 +2,9 @@
 
 A small Rust CLI that audits whether a git repository is ready to be made public.
 It checks the README, the license, the `.gitignore`, scans tracked files for
-secrets, and can optionally look at the GitHub description and topics. It can
+secrets (optionally through the whole git history), and can optionally look at
+the GitHub description and topics. Its findings can be uploaded to GitHub code
+scanning. It can
 also audit every public repository of a GitHub user or organization through the
 API alone, with no cloning ([Audit an owner](#audit-an-owner)).
 
@@ -17,7 +19,7 @@ API alone, with no cloning ([Audit an owner](#audit-an-owner)).
 | `readme`    | exists, has at least N lines (default 10), a title, a usage/run/install heading | missing: error, thin or incomplete: warning |
 | `license`   | a `LICENSE` or `COPYING` file; detects MIT, Apache-2.0, GPL-3.0, BSD-3-Clause | missing: error, unrecognised text: warning |
 | `gitignore` | a root `.gitignore`; tracked `node_modules/`, `target/`, `dist/` and `.env*` files | missing file: warning, tracked files: error |
-| `secrets`   | tracked text files, using the rules below                        | every finding: error                    |
+| `secrets`   | tracked text files, and history with `--history`, using the rules below | every finding: error; incomplete history: warning |
 | `metadata`  | GitHub description and topics (only with `--github`)             | empty: warning                          |
 
 When `PATH` is a git repository the file list comes from `git ls-files`, so
@@ -58,8 +60,9 @@ silicon) and Windows (x86_64) are attached to it on the
 ## Usage
 
 ```text
-repo-hygiene check [PATH] [--format text|json] [--fail-on warn|error]
-                   [--min-readme-lines N] [--github OWNER/REPO]
+repo-hygiene check [PATH] [--format text|json|sarif] [--fail-on warn|error]
+                   [--min-readme-lines N] [--history | --no-history]
+                   [--no-config] [--github OWNER/REPO]
 ```
 
 `PATH` defaults to the current directory.
@@ -94,6 +97,87 @@ server:
 
 ```sh
 repo-hygiene check . --github owner/repo
+```
+
+### Scan the history
+
+```sh
+repo-hygiene check . --history
+```
+
+The secret rules also run over every blob reachable from any ref (branches, tags,
+stashes, notes), so a secret that was committed and later deleted is found. Each
+finding names the path, the line and the first commit that put it there:
+
+```text
+✗ secrets    conf/old.txt:2 AWS access key id: AKIA**** (in history since commit 1a2b3c4d5e6f)
+```
+
+A secret (the same rule and value) is reported once, and not at all when the
+current files already report it. Blobs are read one at a time through `git log`,
+`git rev-list` and `git cat-file`, with the same binary, encoding and 1 MB limits
+as the working tree scan. The options that would let the repository's git
+settings run a program or fetch missing objects are overridden.
+
+`PATH` must be the root of a git repository. A shallow or partial clone is
+scanned as far as it goes and gets a `history-incomplete` warning; in CI, check
+out the full history (`fetch-depth: 0` with `actions/checkout`). Commits that no
+ref reaches, such as those only in the reflog, are not scanned.
+
+### Config file
+
+An optional `.repo-hygiene.toml` at the root of the audited repository:
+
+```toml
+fail_on = "warn"            # "warn" or "error"
+min_readme_lines = 20
+history = true              # same as --history
+disable = ["gitignore"]     # any of readme, license, gitignore, secrets
+allow = ["fixtures/**"]     # same format as .repo-hygiene-allow lines
+
+[[secret_rules]]
+id = "acme-key"             # letters, digits, "-", "_" or "."
+description = "Acme API key"
+regex = 'acme_key=([0-9a-f]{32})'
+value_group = 1             # capture group holding the secret; default 0, the whole match
+```
+
+Every key is optional, except `id`, `description` and `regex` in a rule. The
+command line wins over the file, which wins over the defaults; `allow` adds to
+`.repo-hygiene-allow`, and `--history` runs the secrets check even when the file
+turns it off. Unknown keys and invalid values exit 2 and name the key. The
+format is explained in [ADR 3](docs/adr/0003-config-file-format.md).
+
+**The audited repository controls this file, so it can silence its own
+findings.** When one is applied, a note on stderr says what it changes and the
+JSON report has `"config": ".repo-hygiene.toml"`. Use `--no-config` when you do
+not trust the repository, for example on pull requests from forks. `--no-config`
+does not ignore `.repo-hygiene-allow`.
+
+### SARIF and GitHub code scanning
+
+`--format sarif` prints a SARIF 2.1.0 log of the warnings and errors, with the
+same exit codes. Secret values are redacted as in the other formats. It is not
+available with `--owner`.
+
+Run it from the repository root, so that paths match. Findings about something
+that is missing point at `README.md`, `LICENSE` or `.gitignore`. Steps for a
+workflow:
+
+```yaml
+permissions:
+  contents: read
+  security-events: write
+steps:
+  - uses: actions/checkout@v4
+    with:
+      fetch-depth: 0
+  - run: cargo install --git https://github.com/Gmendesfonseca/repo-hygiene
+  # Exit 1 means findings, which code scanning will show; 2 is a real failure.
+  - run: repo-hygiene check . --history --format sarif > repo-hygiene.sarif || test $? -eq 1
+  - uses: github/codeql-action/upload-sarif@v4
+    with:
+      sarif_file: repo-hygiene.sarif
 ```
 
 ### Audit an owner
@@ -162,12 +246,19 @@ above exits 1 because some repositories have a missing README or license.
 
 Put path globs in `.repo-hygiene-allow` at the repository root, one per line.
 Lines starting with `#` are comments. A pattern without `/` matches at any depth.
-Matching files are skipped by the secrets check.
+Matching files are skipped by the secrets check, in the current files and in
+history.
+
+A `history:<commit>:<path>` line is narrower: it silences only what that commit
+introduced at exactly that path, and nothing in the current files. The commit is
+at least 7 hex digits, as printed in the finding.
 
 ```text
 # test fixtures contain fake credentials
 tests/fixtures/**
 *.pem.example
+# a fake key in an old test
+history:1a2b3c4d5e6f:tests/old_test.rs
 ```
 
 ## JSON output
@@ -178,6 +269,7 @@ tests/fixtures/**
 {
   "schema_version": 1,
   "path": "../demo",
+  "config": null,
   "summary": { "errors": 2, "warnings": 3 },
   "checks": [
     {
@@ -188,7 +280,8 @@ tests/fixtures/**
           "message": "AWS access key id: AKIA****",
           "file": "config.txt",
           "line": 1,
-          "rule": "aws-access-key-id"
+          "rule": "aws-access-key-id",
+          "commit": null
         }
       ]
     }
@@ -200,6 +293,7 @@ tests/fixtures/**
 |----------------------|----------------------|--------------------------------------------------------|
 | `schema_version`     | number               | currently `1`                                          |
 | `path`               | string               | the `PATH` argument as given                           |
+| `config`             | string or `null`     | the config file that was applied                       |
 | `summary.errors`     | number               | count of `error` findings                              |
 | `summary.warnings`   | number               | count of `warning` findings                            |
 | `checks[].name`      | string               | `readme`, `license`, `gitignore`, `secrets`, `metadata`|
@@ -208,7 +302,8 @@ tests/fixtures/**
 | `findings[].message` | string               | human readable, secrets redacted                       |
 | `findings[].file`    | string or `null`     | path relative to `PATH`                                |
 | `findings[].line`    | number or `null`     | 1-based                                                |
-| `findings[].rule`    | string or `null`     | rule id for secrets and tracked-file findings          |
+| `findings[].rule`    | string or `null`     | rule id for secrets, tracked-file and incomplete-history findings |
+| `findings[].commit`  | string or `null`     | abbreviated commit, for findings from history          |
 
 Every key is always present; absent values are `null`.
 
@@ -269,7 +364,7 @@ check for brevity.
 |------|----------------------------------------------------------------------|
 | 0    | nothing at or above `--fail-on` (default `error`)                    |
 | 1    | at least one finding at or above `--fail-on`                         |
-| 2    | usage error or IO error (bad flag, missing path, invalid allowlist)  |
+| 2    | usage error or IO error (bad flag, missing path, invalid allowlist or config, `--history` outside a git repository)  |
 
 In owner mode, 1 means at least one check at or above `--fail-on` (`skipped`
 never counts), and 2 also covers an unknown owner, a rate limit or any other
@@ -290,12 +385,15 @@ API failure, with the reason on stderr.
 | `env-file-value`        | any non-empty `KEY=value` line in a tracked `.env` or `.env.*` file (`.example`, `.sample` and `.template` files are exempt) |
 
 Binary files, files over 1 MB and files that are not valid UTF-8 are skipped.
+A [config file](#config-file) can add rules.
 
 ## Limitations
 
 - Pattern matching only: no entropy analysis, no validation of whether a key is live.
-- Only the current files are scanned, not git history. A secret removed in an
-  earlier commit is still in history; use gitleaks or trufflehog for that.
+- History is scanned only with `--history`, and only what refs reach. Removing
+  a secret from history does not revoke it.
+- Files whose names are not valid UTF-8 are not read from the working tree;
+  `--history` reads their committed content.
 - One line at a time, so multi-line secrets (other than the PEM header) are missed.
 - License detection looks for characteristic phrases; it is a heuristic, not a
   full SPDX matcher. GPL-3.0 does not distinguish "only" from "or later".
@@ -325,15 +423,17 @@ and the CLI tests serve the same files from a local server through
 and [docs/adr/0002-owner-audit-via-api.md](docs/adr/0002-owner-audit-via-api.md)
 for the owner audit.
 
+The SARIF tests check the fields code scanning requires; the output is not
+validated against the official JSON schema. Old commits of this repository hold
+two fake test credentials, listed one by one in `.repo-hygiene-allow` for
+`cargo run -- check --history .`.
+
 ## Roadmap
 
 - Owner mode: conditional requests with ETags to save rate limit, a
   `--repo-pattern` filter, and a SARIF or Markdown report.
 - Owner mode for private repositories when the token can see them.
-- Scan git history, not just the current tree.
-- A config file for the minimum README length and extra rules.
 - More license detection (MPL-2.0, ISC, LGPL) and a `CONTRIBUTING`/`SECURITY` check.
-- SARIF output for GitHub code scanning.
 - Entropy-based detection for generic high-entropy strings.
 
 ## License

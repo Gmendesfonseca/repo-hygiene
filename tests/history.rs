@@ -300,3 +300,25 @@ fn a_partial_clone_warns_and_fetches_nothing() {
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(stdout.contains("partial clone"), "{stdout}");
 }
+
+#[test]
+fn a_linked_worktree_is_a_repository_root_too() {
+    let repo = clean_repo();
+    add_and_delete(repo.path(), "a.txt", &fake_aws_key());
+    let parent = tempfile::tempdir().unwrap();
+    let linked = parent.path().join("linked");
+    git_output(
+        repo.path(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            linked.to_str().unwrap(),
+        ],
+    );
+
+    let (code, hits) = history_secrets(&linked);
+
+    assert_eq!((code, hits.len()), (1, 1), "{hits:?}");
+}
