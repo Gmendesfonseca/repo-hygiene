@@ -8,6 +8,7 @@ pub mod github_api;
 mod history;
 pub mod owner;
 pub mod report;
+pub mod sarif;
 pub mod timeutil;
 
 use anyhow::Result;

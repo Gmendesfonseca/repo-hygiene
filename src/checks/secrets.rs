@@ -31,6 +31,7 @@ const RESERVED_IDS: [&str; 10] = [
     "",
 ];
 
+#[derive(Clone)]
 pub struct Rule {
     pub id: String,
     pub description: String,

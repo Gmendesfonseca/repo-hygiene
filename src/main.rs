@@ -13,7 +13,7 @@ use repo_hygiene::context::Context;
 use repo_hygiene::github_api::parse_login;
 use repo_hygiene::owner::DEFAULT_STALE_DAYS;
 use repo_hygiene::report::{Render, Report};
-use repo_hygiene::{Options, build_checks};
+use repo_hygiene::{Options, build_checks, sarif};
 
 const EXIT_FINDINGS: u8 = 1;
 const EXIT_ERROR: u8 = 2;
@@ -42,6 +42,7 @@ enum Command {
 // of the command that includes it.
 #[derive(Args)]
 struct CommonArgs {
+    /// Output format; sarif works with `check` only
     #[arg(long, value_enum, default_value_t = Format::Text)]
     format: Format,
 
@@ -108,6 +109,7 @@ struct OwnerArgs {
 enum Format {
     Text,
     Json,
+    Sarif,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -129,6 +131,12 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match (cli.command, cli.owner.owner.is_some()) {
         (Some(Command::Check(args)), _) => check(args),
+        (None, true) if matches!(cli.owner.common.format, Format::Sarif) => Cli::command()
+            .error(
+                ErrorKind::ArgumentConflict,
+                "--format sarif works with `check` only, not with --owner",
+            )
+            .exit(),
         (None, true) => audit_owner(cli.owner),
         (None, false) => Cli::command()
             .error(
@@ -190,11 +198,18 @@ fn check(args: CheckArgs) -> Result<bool> {
         .map(Severity::from)
         .or(config.fail_on)
         .unwrap_or(Severity::Error);
+    let extra_rules = options.secret_rules.clone();
     let checks = build_checks(&ctx, options, metadata)?;
     let mut report = Report::run(&args.path.display().to_string(), &ctx, &checks);
     report.config = applied;
 
-    Ok(emit(&report, args.common.format, fail_on))
+    match args.common.format {
+        Format::Sarif => {
+            println!("{}", sarif::to_sarif(&report, &extra_rules));
+            Ok(report.has_findings_at_or_above(fail_on))
+        }
+        format => Ok(emit(&report, format, fail_on)),
+    }
 }
 
 /// Prints the report and returns whether it reaches the `fail_on` level.
@@ -202,6 +217,7 @@ fn emit(report: &impl Render, format: Format, fail_on: Severity) -> bool {
     match format {
         Format::Text => print!("{}", report.to_text()),
         Format::Json => println!("{}", report.to_json()),
+        Format::Sarif => unreachable!("only `check` produces SARIF"),
     }
     report.has_findings_at_or_above(fail_on)
 }
