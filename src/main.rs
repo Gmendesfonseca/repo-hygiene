@@ -5,14 +5,15 @@ use anyhow::Result;
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
-use repo_hygiene::build_checks;
 use repo_hygiene::checks::Severity;
 use repo_hygiene::checks::metadata::{MetadataCheck, MetadataSource, parse_slug};
 use repo_hygiene::checks::readme::DEFAULT_MIN_LINES;
+use repo_hygiene::config::{CONFIG_FILE, Config};
 use repo_hygiene::context::Context;
 use repo_hygiene::github_api::parse_login;
 use repo_hygiene::owner::DEFAULT_STALE_DAYS;
 use repo_hygiene::report::{Render, Report};
+use repo_hygiene::{Options, build_checks};
 
 const EXIT_FINDINGS: u8 = 1;
 const EXIT_ERROR: u8 = 2;
@@ -44,13 +45,13 @@ struct CommonArgs {
     #[arg(long, value_enum, default_value_t = Format::Text)]
     format: Format,
 
-    /// Lowest severity that makes the exit code 1
-    #[arg(long, value_enum, default_value_t = FailOn::Error)]
-    fail_on: FailOn,
+    /// Lowest severity that makes the exit code 1 [default: error]
+    #[arg(long, value_enum)]
+    fail_on: Option<FailOn>,
 
-    /// Minimum number of lines a README should have
-    #[arg(long, default_value_t = DEFAULT_MIN_LINES)]
-    min_readme_lines: usize,
+    /// Minimum number of lines a README should have [default: 10]
+    #[arg(long)]
+    min_readme_lines: Option<usize>,
 }
 
 #[derive(Args)]
@@ -63,8 +64,16 @@ struct CheckArgs {
     common: CommonArgs,
 
     /// Also scan every blob reachable from any ref for secrets
-    #[arg(long)]
+    #[arg(long, overrides_with = "no_history")]
     history: bool,
+
+    /// Do not scan history, whatever the config file says
+    #[arg(long)]
+    no_history: bool,
+
+    /// Ignore the repository's .repo-hygiene.toml
+    #[arg(long)]
+    no_config: bool,
 
     /// Also check the description and topics of a GitHub repository (owner/repo)
     #[arg(long, value_name = "OWNER/REPO", value_parser = parse_slug)]
@@ -145,19 +154,56 @@ fn check(args: CheckArgs) -> Result<bool> {
         .github
         .map(|repo| github_source().map(|source| MetadataCheck::new(repo, source)))
         .transpose()?;
-    let checks = build_checks(&ctx, args.common.min_readme_lines, args.history, metadata)?;
-    let report = Report::run(&args.path.display().to_string(), &ctx, &checks);
+    let config = if args.no_config {
+        None
+    } else {
+        Config::load(&ctx.root)?
+    };
+    if let Some(config) = &config {
+        eprintln!(
+            "note: applied {CONFIG_FILE} from the repository ({}); --no-config ignores it",
+            config.summary()
+        );
+    }
+    let applied = config.is_some().then(|| CONFIG_FILE.to_string());
+    let config = config.unwrap_or_default();
 
-    Ok(emit(&report, args.common))
+    let mut disabled = config.disabled;
+    if args.history {
+        // Asking for a history scan outranks a file that turns secrets off.
+        disabled.retain(|name| name != "secrets");
+    }
+    let options = Options {
+        min_readme_lines: args
+            .common
+            .min_readme_lines
+            .or(config.min_readme_lines)
+            .unwrap_or(DEFAULT_MIN_LINES),
+        history: args.history || (!args.no_history && config.history.unwrap_or(false)),
+        disabled,
+        allow: config.allow,
+        secret_rules: config.secret_rules,
+    };
+    let fail_on = args
+        .common
+        .fail_on
+        .map(Severity::from)
+        .or(config.fail_on)
+        .unwrap_or(Severity::Error);
+    let checks = build_checks(&ctx, options, metadata)?;
+    let mut report = Report::run(&args.path.display().to_string(), &ctx, &checks);
+    report.config = applied;
+
+    Ok(emit(&report, args.common.format, fail_on))
 }
 
-/// Prints the report and returns whether it reaches the `--fail-on` level.
-fn emit(report: &impl Render, args: CommonArgs) -> bool {
-    match args.format {
+/// Prints the report and returns whether it reaches the `fail_on` level.
+fn emit(report: &impl Render, format: Format, fail_on: Severity) -> bool {
+    match format {
         Format::Text => print!("{}", report.to_text()),
         Format::Json => println!("{}", report.to_json()),
     }
-    report.has_findings_at_or_above(args.fail_on.into())
+    report.has_findings_at_or_above(fail_on)
 }
 
 #[cfg(feature = "github")]
@@ -191,11 +237,12 @@ fn audit_owner(args: OwnerArgs) -> Result<bool> {
     let options = AuditOptions {
         now,
         stale_days: args.stale_days,
-        min_readme_lines: args.common.min_readme_lines,
+        min_readme_lines: args.common.min_readme_lines.unwrap_or(DEFAULT_MIN_LINES),
         include_forks: args.include_forks,
     };
     let report = audit_owner(&client, &owner, &options)?;
-    Ok(emit(&report, args.common))
+    let fail_on = args.common.fail_on.map_or(Severity::Error, Severity::from);
+    Ok(emit(&report, args.common.format, fail_on))
 }
 
 #[cfg(not(feature = "github"))]

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use regex::Regex;
 
@@ -17,18 +17,66 @@ const HISTORY_PREFIX: &str = "history:";
 /// How much of a commit id findings show.
 const SHORT_COMMIT: usize = 12;
 
-struct Rule {
-    id: &'static str,
-    description: &'static str,
+/// Ids that findings of other kinds use.
+const RESERVED_IDS: [&str; 10] = [
+    "readme",
+    "license",
+    "gitignore",
+    "secrets",
+    "metadata",
+    "build-dir",
+    "env-file",
+    "env-file-value",
+    "history-incomplete",
+    "",
+];
+
+pub struct Rule {
+    pub id: String,
+    pub description: String,
     pattern: Regex,
     /// Capture group holding the secret value (0 is the whole match).
     value_group: usize,
 }
 
-fn rules() -> Vec<Rule> {
-    let rule = |id, description, pattern: &str, value_group| Rule {
-        id,
-        description,
+impl Rule {
+    /// A rule from a config file. Errors name the offending key.
+    pub(crate) fn custom(
+        id: &str,
+        description: &str,
+        pattern: &str,
+        value_group: usize,
+    ) -> Result<Self> {
+        let id_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+        let taken = RESERVED_IDS.contains(&id) || builtin_rules().iter().any(|r| r.id == id);
+        if taken || !id.chars().all(id_char) {
+            bail!("'id' must be letters, digits, '-', '_' or '.', and not a built-in id");
+        }
+        if description.trim().is_empty() || description.contains(char::is_control) {
+            bail!("'description' must be one line of text");
+        }
+        let Ok(pattern) = Regex::new(pattern) else {
+            bail!("'regex' is not a valid regular expression");
+        };
+        if pattern.is_match("") {
+            bail!("'regex' must not match an empty string");
+        }
+        if value_group >= pattern.captures_len() {
+            bail!("'value_group' is not a capture group of 'regex'");
+        }
+        Ok(Self {
+            id: id.to_string(),
+            description: description.to_string(),
+            pattern,
+            value_group,
+        })
+    }
+}
+
+pub(crate) fn builtin_rules() -> Vec<Rule> {
+    let rule = |id: &str, description: &str, pattern: &str, value_group| Rule {
+        id: id.to_string(),
+        description: description.to_string(),
         pattern: Regex::new(pattern).expect("valid regex"),
         value_group,
     };
@@ -120,13 +168,19 @@ impl Allowlist {
         })
     }
 
-    pub fn load(root: &Path) -> Result<Self> {
+    /// The repository's allow file, plus `extra` lines of the same format.
+    pub fn load(root: &Path, extra: &[String]) -> Result<Self> {
         let path = root.join(ALLOWLIST_FILE);
-        match fs::read_to_string(&path) {
-            Ok(text) => Self::parse(&text).with_context(|| format!("in {}", path.display())),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Self::parse(""),
-            Err(err) => Err(err).with_context(|| format!("reading {}", path.display())),
+        let mut text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
+        };
+        for line in extra {
+            text.push('\n');
+            text.push_str(line);
         }
+        Self::parse(&text).with_context(|| format!("in {}", path.display()))
     }
 
     pub fn is_allowed(&self, path: &str) -> bool {
@@ -178,9 +232,14 @@ pub struct SecretsCheck {
 impl SecretsCheck {
     pub fn new(allowlist: Allowlist) -> Self {
         Self {
-            rules: rules(),
+            rules: builtin_rules(),
             allowlist,
         }
+    }
+
+    pub fn with_rules(mut self, extra: Vec<Rule>) -> Self {
+        self.rules.extend(extra);
+        self
     }
 
     fn matches<'a>(&'a self, file: &str, text: &'a str) -> Vec<Match<'a>> {
@@ -192,8 +251,8 @@ impl SecretsCheck {
                 for captures in rule.pattern.captures_iter(line) {
                     matches.push(Match {
                         line: number,
-                        rule: rule.id,
-                        description: rule.description,
+                        rule: &rule.id,
+                        description: &rule.description,
                         value: captures.get(rule.value_group).map_or("", |m| m.as_str()),
                     });
                 }

@@ -35,6 +35,8 @@ pub struct Summary {
 pub struct Report {
     pub schema_version: u32,
     pub path: String,
+    /// The config file that was applied, if any.
+    pub config: Option<String>,
     pub summary: Summary,
     pub checks: Vec<CheckResult>,
 }
@@ -58,6 +60,7 @@ impl Report {
         Self {
             schema_version: SCHEMA_VERSION,
             path: path.to_string(),
+            config: None,
             summary: Summary {
                 errors: count(Severity::Error),
                 warnings: count(Severity::Warning),
