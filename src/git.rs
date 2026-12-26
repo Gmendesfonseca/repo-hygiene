@@ -9,7 +9,12 @@ pub(crate) fn command(root: &Path) -> Command {
         .arg("-C")
         .arg(root)
         // Both settings name a program that git would run.
-        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
         // A missing object must not be fetched: transports can run programs.
         .env("GIT_ALLOW_PROTOCOL", "none")
         .env("GIT_NO_LAZY_FETCH", "1");

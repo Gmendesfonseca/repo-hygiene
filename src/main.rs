@@ -62,6 +62,10 @@ struct CheckArgs {
     #[command(flatten)]
     common: CommonArgs,
 
+    /// Also scan every blob reachable from any ref for secrets
+    #[arg(long)]
+    history: bool,
+
     /// Also check the description and topics of a GitHub repository (owner/repo)
     #[arg(long, value_name = "OWNER/REPO", value_parser = parse_slug)]
     github: Option<String>,
@@ -141,7 +145,7 @@ fn check(args: CheckArgs) -> Result<bool> {
         .github
         .map(|repo| github_source().map(|source| MetadataCheck::new(repo, source)))
         .transpose()?;
-    let checks = build_checks(&ctx, args.common.min_readme_lines, metadata)?;
+    let checks = build_checks(&ctx, args.common.min_readme_lines, args.history, metadata)?;
     let report = Report::run(&args.path.display().to_string(), &ctx, &checks);
 
     Ok(emit(&report, args.common))

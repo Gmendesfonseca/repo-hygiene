@@ -76,7 +76,7 @@ impl Render for Report {
     }
 
     fn to_text(&self) -> String {
-        let mut out = format!("repo-hygiene: {}\n\n", self.path);
+        let mut out = format!("repo-hygiene: {}\n\n", printable(&self.path));
         for check in &self.checks {
             for finding in &check.findings {
                 let symbol = match finding.severity {
@@ -84,13 +84,8 @@ impl Render for Report {
                     Severity::Warning => "⚠",
                     Severity::Error => "✗",
                 };
-                let _ = writeln!(
-                    out,
-                    "{symbol} {:<10} {}{}",
-                    check.name,
-                    location(finding),
-                    finding.message
-                );
+                let detail = format!("{}{}", location(finding), finding.message);
+                let _ = writeln!(out, "{symbol} {:<10} {}", check.name, printable(&detail));
             }
         }
         let _ = write!(
@@ -111,6 +106,22 @@ fn location(finding: &Finding) -> String {
         (Some(file), None) => format!("{file}: "),
         _ => String::new(),
     }
+}
+
+/// Escapes characters that could drive a terminal or reorder the line. File
+/// names come from the audited repository.
+pub(crate) fn printable(text: &str) -> String {
+    let unsafe_char =
+        |c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if unsafe_char(c) {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 pub(crate) fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
