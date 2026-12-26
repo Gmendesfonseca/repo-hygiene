@@ -1,29 +1,83 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use regex::Regex;
 
 use super::gitignore::is_env_file;
 use super::{Check, Finding};
 use crate::context::Context;
+use crate::history::{self, Blob};
 
 pub const ALLOWLIST_FILE: &str = ".repo-hygiene-allow";
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
+const HISTORY_PREFIX: &str = "history:";
+/// How much of a commit id findings show.
+const SHORT_COMMIT: usize = 12;
 
-struct Rule {
-    id: &'static str,
-    description: &'static str,
+/// Ids that findings of other kinds use.
+const RESERVED_IDS: [&str; 10] = [
+    "readme",
+    "license",
+    "gitignore",
+    "secrets",
+    "metadata",
+    "build-dir",
+    "env-file",
+    "env-file-value",
+    "history-incomplete",
+    "",
+];
+
+#[derive(Clone)]
+pub struct Rule {
+    pub id: String,
+    pub description: String,
     pattern: Regex,
     /// Capture group holding the secret value (0 is the whole match).
     value_group: usize,
 }
 
-fn rules() -> Vec<Rule> {
-    let rule = |id, description, pattern: &str, value_group| Rule {
-        id,
-        description,
+impl Rule {
+    /// A rule from a config file. Errors name the offending key.
+    pub(crate) fn custom(
+        id: &str,
+        description: &str,
+        pattern: &str,
+        value_group: usize,
+    ) -> Result<Self> {
+        let id_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+        let taken = RESERVED_IDS.contains(&id) || builtin_rules().iter().any(|r| r.id == id);
+        if taken || !id.chars().all(id_char) {
+            bail!("'id' must be letters, digits, '-', '_' or '.', and not a built-in id");
+        }
+        if description.trim().is_empty() || description.contains(char::is_control) {
+            bail!("'description' must be one line of text");
+        }
+        let Ok(pattern) = Regex::new(pattern) else {
+            bail!("'regex' is not a valid regular expression");
+        };
+        if pattern.is_match("") {
+            bail!("'regex' must not match an empty string");
+        }
+        if value_group >= pattern.captures_len() {
+            bail!("'value_group' is not a capture group of 'regex'");
+        }
+        Ok(Self {
+            id: id.to_string(),
+            description: description.to_string(),
+            pattern,
+            value_group,
+        })
+    }
+}
+
+pub(crate) fn builtin_rules() -> Vec<Rule> {
+    let rule = |id: &str, description: &str, pattern: &str, value_group| Rule {
+        id: id.to_string(),
+        description: description.to_string(),
         pattern: Regex::new(pattern).expect("valid regex"),
         value_group,
     };
@@ -79,15 +133,26 @@ pub fn redact(value: &str) -> String {
 }
 
 /// Path globs from `.repo-hygiene-allow`. A pattern without `/` matches at any depth.
+///
+/// A `history:<commit>:<path>` line silences only what that commit introduced at
+/// exactly that path.
 pub struct Allowlist {
     set: GlobSet,
+    history: Vec<(String, String)>,
 }
 
 impl Allowlist {
     pub fn parse(text: &str) -> Result<Self> {
         let mut builder = GlobSetBuilder::new();
+        let mut history = Vec::new();
         for line in text.lines().map(str::trim) {
             if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some(entry) = line.strip_prefix(HISTORY_PREFIX) {
+                history.push(history_entry(entry).with_context(|| {
+                    format!("invalid entry '{line}', expected history:<commit>:<path>")
+                })?);
                 continue;
             }
             let pattern = if line.contains('/') {
@@ -100,20 +165,63 @@ impl Allowlist {
         }
         Ok(Self {
             set: builder.build()?,
+            history,
         })
     }
 
-    pub fn load(root: &Path) -> Result<Self> {
+    /// The repository's allow file, plus `extra` lines of the same format.
+    pub fn load(root: &Path, extra: &[String]) -> Result<Self> {
         let path = root.join(ALLOWLIST_FILE);
-        match fs::read_to_string(&path) {
-            Ok(text) => Self::parse(&text).with_context(|| format!("in {}", path.display())),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Self::parse(""),
-            Err(err) => Err(err).with_context(|| format!("reading {}", path.display())),
+        let mut text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
+        };
+        for line in extra {
+            text.push('\n');
+            text.push_str(line);
         }
+        Self::parse(&text).with_context(|| format!("in {}", path.display()))
     }
 
     pub fn is_allowed(&self, path: &str) -> bool {
         self.set.is_match(path)
+    }
+
+    fn is_allowed_in_history(&self, blob: &Blob) -> bool {
+        self.is_allowed(blob.path)
+            || blob.commit.is_some_and(|commit| {
+                self.history
+                    .iter()
+                    .any(|(id, path)| path == blob.path && commit.starts_with(id.as_str()))
+            })
+    }
+}
+
+fn history_entry(entry: &str) -> Option<(String, String)> {
+    let (commit, path) = entry.split_once(':')?;
+    let is_id = commit.len() >= 7 && commit.bytes().all(|byte| byte.is_ascii_hexdigit());
+    (is_id && !path.is_empty()).then(|| (commit.to_ascii_lowercase(), path.to_string()))
+}
+
+struct Match<'a> {
+    line: usize,
+    rule: &'a str,
+    description: &'a str,
+    value: &'a str,
+}
+
+impl Match<'_> {
+    fn finding(&self, file: &str) -> Finding {
+        Finding::error(format!("{}: {}", self.description, redact(self.value)))
+            .in_file(file)
+            .at_line(self.line)
+            .rule(self.rule)
+    }
+
+    /// What makes two matches the same secret.
+    fn secret(&self) -> (String, String) {
+        (self.rule.to_string(), self.value.to_string())
     }
 }
 
@@ -125,41 +233,140 @@ pub struct SecretsCheck {
 impl SecretsCheck {
     pub fn new(allowlist: Allowlist) -> Self {
         Self {
-            rules: rules(),
+            rules: builtin_rules(),
             allowlist,
         }
     }
 
-    fn scan_text(&self, file: &str, text: &str) -> Vec<Finding> {
-        let mut findings = Vec::new();
+    pub fn with_rules(mut self, extra: Vec<Rule>) -> Self {
+        self.rules.extend(extra);
+        self
+    }
+
+    fn matches<'a>(&'a self, file: &str, text: &'a str) -> Vec<Match<'a>> {
+        let mut matches = Vec::new();
         let is_env = is_env_file(file);
         for (index, line) in text.lines().enumerate() {
-            let line_number = index + 1;
+            let number = index + 1;
             for rule in &self.rules {
                 for captures in rule.pattern.captures_iter(line) {
-                    let value = captures.get(rule.value_group).map_or("", |m| m.as_str());
-                    findings.push(finding(file, line_number, rule.id, rule.description, value));
+                    matches.push(Match {
+                        line: number,
+                        rule: &rule.id,
+                        description: &rule.description,
+                        value: captures.get(rule.value_group).map_or("", |m| m.as_str()),
+                    });
                 }
             }
             if is_env && let Some(value) = env_value(line) {
-                findings.push(finding(
-                    file,
-                    line_number,
-                    "env-file-value",
-                    "value in an environment file",
+                matches.push(Match {
+                    line: number,
+                    rule: "env-file-value",
+                    description: "value in an environment file",
                     value,
-                ));
+                });
             }
         }
-        findings
+        matches
+    }
+
+    /// The findings in the current files, the number of files read, and the
+    /// secrets those findings are about.
+    fn scan_files(&self, ctx: &Context) -> (Vec<Finding>, usize, HashSet<(String, String)>) {
+        let mut findings = Vec::new();
+        let mut scanned = 0;
+        let mut secrets = HashSet::new();
+        for file in &ctx.files {
+            if self.allowlist.is_allowed(file) {
+                continue;
+            }
+            let path = ctx.root.join(file);
+            let Ok(metadata) = fs::metadata(&path) else {
+                continue;
+            };
+            if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
+                continue;
+            }
+            let Some(text) = fs::read(&path).ok().and_then(decode) else {
+                continue;
+            };
+            scanned += 1;
+            for found in self.matches(file, &text) {
+                secrets.insert(found.secret());
+                findings.push(found.finding(file));
+            }
+        }
+        (findings, scanned, secrets)
+    }
+
+    /// Like `run`, and also scans every blob in history. A secret is reported
+    /// once, and not at all when the current files already report it.
+    pub fn run_with_history(&self, ctx: &Context) -> Result<Vec<Finding>> {
+        let (mut findings, scanned, mut seen) = self.scan_files(ctx);
+        let mut blobs = 0;
+        let gaps = history::scan(
+            &ctx.root,
+            MAX_FILE_BYTES,
+            |blob| !self.allowlist.is_allowed_in_history(blob),
+            |blob, bytes| {
+                let Some(text) = decode(bytes) else {
+                    return;
+                };
+                blobs += 1;
+                for found in self.matches(blob.path, &text) {
+                    if seen.insert(found.secret()) {
+                        findings.push(historical(&found, blob));
+                    }
+                }
+            },
+        )?;
+        if findings.is_empty() {
+            findings.push(Finding::info(format!(
+                "no secrets found in {scanned} text files or {blobs} blobs of history"
+            )));
+        }
+        let incomplete = |reason: String| {
+            Finding::warning(format!("history is incomplete: {reason}")).rule("history-incomplete")
+        };
+        if gaps.shallow {
+            findings.push(incomplete(
+                "this is a shallow clone, fetch everything with `git fetch --unshallow`".into(),
+            ));
+        }
+        if gaps.missing_objects > 0 {
+            findings.push(incomplete(format!(
+                "{} objects are not in this partial clone",
+                gaps.missing_objects
+            )));
+        }
+        Ok(findings)
     }
 }
 
-fn finding(file: &str, line: usize, rule: &str, description: &str, value: &str) -> Finding {
-    Finding::error(format!("{description}: {}", redact(value)))
-        .in_file(file)
-        .at_line(line)
-        .rule(rule)
+fn historical(found: &Match, blob: &Blob) -> Finding {
+    let mut finding = found.finding(blob.path);
+    match blob.commit {
+        Some(commit) => {
+            let short = &commit[..commit.len().min(SHORT_COMMIT)];
+            finding.message = format!("{} (in history since commit {short})", finding.message);
+            finding.commit = Some(short.to_string());
+        }
+        None => finding
+            .message
+            .push_str(" (in history, outside any commit)"),
+    }
+    if blob.path.is_empty() {
+        finding.file = None;
+    }
+    finding
+}
+
+/// The text of a file, unless it looks binary or is not UTF-8.
+fn decode(bytes: Vec<u8>) -> Option<String> {
+    if is_binary(&bytes) {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
 }
 
 /// The value of a `KEY=value` line, when there is one.
@@ -184,31 +391,7 @@ impl Check for SecretsCheck {
     }
 
     fn run(&self, ctx: &Context) -> Vec<Finding> {
-        let mut findings = Vec::new();
-        let mut scanned = 0;
-        for file in &ctx.files {
-            if self.allowlist.is_allowed(file) {
-                continue;
-            }
-            let path = ctx.root.join(file);
-            let Ok(metadata) = fs::metadata(&path) else {
-                continue;
-            };
-            if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
-                continue;
-            }
-            let Ok(bytes) = fs::read(&path) else {
-                continue;
-            };
-            if is_binary(&bytes) {
-                continue;
-            }
-            let Ok(text) = String::from_utf8(bytes) else {
-                continue;
-            };
-            scanned += 1;
-            findings.extend(self.scan_text(file, &text));
-        }
+        let (mut findings, scanned, _) = self.scan_files(ctx);
         if findings.is_empty() {
             findings.push(Finding::info(format!(
                 "no secrets found in {scanned} text files"
@@ -239,9 +422,9 @@ mod tests {
 
     fn rules_hit(text: &str, file: &str) -> Vec<String> {
         check()
-            .scan_text(file, text)
+            .matches(file, text)
             .into_iter()
-            .filter_map(|f| f.rule)
+            .map(|m| m.rule.to_string())
             .collect()
     }
 
@@ -289,14 +472,12 @@ mod tests {
     #[test]
     fn env_files_report_values_but_not_comments_or_empty_values() {
         let text = "# comment\nEMPTY=\nHOST=localhost\nexport KEY='abc'\n";
-        let hits = check().scan_text(".env", text);
+        let check = check();
+        let hits = check.matches(".env", text);
 
-        let lines: Vec<_> = hits.iter().map(|f| f.line.unwrap()).collect();
+        let lines: Vec<_> = hits.iter().map(|m| m.line).collect();
         assert_eq!(lines, vec![3, 4]);
-        assert!(
-            hits.iter()
-                .all(|f| f.rule.as_deref() == Some("env-file-value"))
-        );
+        assert!(hits.iter().all(|m| m.rule == "env-file-value"));
     }
 
     #[test]

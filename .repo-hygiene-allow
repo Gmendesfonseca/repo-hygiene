@@ -1,0 +1,4 @@
+# Fake credentials in old test code, assembled at runtime since. Each line covers
+# one file in one commit, only in `check --history`.
+history:3ded663d2990:src/checks/secrets.rs
+history:9c647b208e97:tests/owner_cli.rs

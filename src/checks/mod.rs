@@ -24,6 +24,8 @@ pub struct Finding {
     pub file: Option<String>,
     pub line: Option<usize>,
     pub rule: Option<String>,
+    /// Abbreviated id of the commit a finding in history comes from.
+    pub commit: Option<String>,
 }
 
 impl Finding {
@@ -34,6 +36,7 @@ impl Finding {
             file: None,
             line: None,
             rule: None,
+            commit: None,
         }
     }
 

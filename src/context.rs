@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{Context as _, Result, bail};
 use walkdir::WalkDir;
@@ -53,9 +52,7 @@ impl Context {
 }
 
 fn git_ls_files(root: &Path) -> Option<Vec<String>> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
+    let output = crate::git::command(root)
         .args(["ls-files", "-z"])
         .output()
         .ok()?;
